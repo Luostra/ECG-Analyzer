@@ -183,3 +183,6 @@ cython_debug/
 # Local project notes
 /AGENTS.md
 /docs/ROADMAP.md
+
+# Local ECG dataset
+/mitdb/

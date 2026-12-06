@@ -20,6 +20,21 @@ class RhythmRuleTests(unittest.TestCase):
                     self.assertAlmostEqual(finding.value, 60000 / rr_ms)
                     self.assertEqual((finding.start_s, finding.end_s), (0, 30))
 
+    def test_exact_heart_rate_thresholds_with_variable_rr_at_360_hz(self) -> None:
+        for intervals, threshold in (
+            ([402, 399, 333, 375, 319, 332], 60),
+            ([264, 200, 165, 212, 251, 204], 100),
+        ):
+            with self.subTest(threshold=threshold):
+                peaks = np.r_[0, np.cumsum(intervals)]
+                metrics = calculate_rhythm(peaks, 360)
+                self.assertAlmostEqual(metrics.mean_bpm, threshold)
+                result = analyze_rhythm(metrics, 30)
+                self.assertEqual(result.analyzed_windows, 1)
+                signs = [finding.sign for finding in result.findings]
+                self.assertNotIn(RhythmSign.SLOW, signs)
+                self.assertNotIn(RhythmSign.FAST, signs)
+
     def test_strict_experimental_variability_threshold(self) -> None:
         for deviation, expected in ((199, []), (200, []), (201, [RhythmSign.HIGH_VARIABILITY])):
             with self.subTest(deviation=deviation):
@@ -34,8 +49,34 @@ class RhythmRuleTests(unittest.TestCase):
         result = analyze_rhythm(calculate_rhythm(peaks, 1000), 30)
 
         self.assertEqual([finding.sign for finding in result.findings], [RhythmSign.FAST, RhythmSign.HIGH_VARIABILITY])
-        self.assertAlmostEqual(result.findings[0].value, (200 + 60000 / 700) / 2)
+        self.assertAlmostEqual(result.findings[0].value, 120)
         self.assertAlmostEqual(result.findings[1].value, 40)
+
+    def test_window_rate_uses_mean_rr_before_comparing_with_threshold(self) -> None:
+        peaks = np.r_[0, np.cumsum([400, 900] * 3)]
+        metrics = calculate_rhythm(peaks, 1000)
+
+        result = analyze_rhythm(metrics, 30)
+        self.assertEqual([finding.sign for finding in result.findings], [RhythmSign.HIGH_VARIABILITY])
+
+        with_lower_threshold = analyze_rhythm(metrics, 30, RhythmRuleConfig(fast_bpm=90))
+        rate_finding = with_lower_threshold.findings[0]
+        self.assertEqual(rate_finding.sign, RhythmSign.FAST)
+        self.assertAlmostEqual(rate_finding.value, 92.3076923076923)
+
+    def test_variability_at_360_hz_is_compared_without_rounding(self) -> None:
+        for longer_interval in (276, 277):
+            with self.subTest(longer_interval=longer_interval):
+                peaks = np.r_[0, np.cumsum([184, longer_interval] * 3)]
+                metrics = calculate_rhythm(peaks, 360)
+                result = analyze_rhythm(metrics, 30)
+                findings = [finding for finding in result.findings if finding.sign is RhythmSign.HIGH_VARIABILITY]
+                if longer_interval == 276:
+                    self.assertAlmostEqual(metrics.cv_rr_percent, 20)
+                    self.assertEqual(findings, [])
+                else:
+                    self.assertEqual(len(findings), 1)
+                    self.assertAlmostEqual(findings[0].value, 100 * 93 / 461)
 
     def test_partial_window_requires_five_intervals(self) -> None:
         metrics = calculate_rhythm(np.arange(32) * 1200, 1000)
@@ -51,8 +92,7 @@ class RhythmRuleTests(unittest.TestCase):
         result = analyze_rhythm(calculate_rhythm(peaks, 1000), 35)
 
         self.assertEqual((result.analyzed_windows, result.skipped_windows), (1, 1))
-        self.assertEqual(len(result.findings), 1)
-        self.assertEqual(result.findings[0].sign, RhythmSign.HIGH_VARIABILITY)
+        self.assertEqual([finding.sign for finding in result.findings], [RhythmSign.SLOW, RhythmSign.HIGH_VARIABILITY])
         self.assertEqual((result.findings[0].start_s, result.findings[0].end_s), (30, 35))
 
     def test_window_and_thresholds_can_be_configured(self) -> None:

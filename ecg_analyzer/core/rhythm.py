@@ -50,7 +50,7 @@ def calculate_rhythm(peak_indices: np.ndarray, sample_rate: float) -> RhythmMetr
                 interval_end_times_s=end_times,
                 rr_ms=rr,
                 heart_rate_bpm=heart_rate,
-                mean_bpm=float(np.mean(heart_rate)),
+                mean_bpm=60000 / mean_rr,
                 min_bpm=float(np.min(heart_rate)),
                 max_bpm=float(np.max(heart_rate)),
                 mean_rr_ms=mean_rr,

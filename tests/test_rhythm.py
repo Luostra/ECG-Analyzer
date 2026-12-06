@@ -7,19 +7,28 @@ from ecg_analyzer.core.rhythm import RhythmCalculationError, calculate_rhythm
 
 
 class RhythmTests(unittest.TestCase):
-    def test_variable_intervals_and_arithmetic_mean_heart_rate(self) -> None:
+    def test_variable_intervals_and_heart_rate_from_mean_rr(self) -> None:
         peaks = np.array([50, 250, 500, 800])
         result = calculate_rhythm(peaks, 250)
 
         np.testing.assert_allclose(result.interval_end_times_s, [1.0, 2.0, 3.2])
         np.testing.assert_allclose(result.rr_ms, [800, 1000, 1200])
         np.testing.assert_allclose(result.heart_rate_bpm, [75, 60, 50])
-        self.assertAlmostEqual(result.mean_bpm, 185 / 3)
+        self.assertAlmostEqual(result.mean_bpm, 60)
         self.assertEqual((result.min_bpm, result.max_bpm), (50, 75))
         self.assertAlmostEqual(result.mean_rr_ms, 1000)
         self.assertAlmostEqual(result.std_rr_ms, 200 * sqrt(2 / 3))
         self.assertAlmostEqual(result.cv_rr_percent, 20 * sqrt(2 / 3))
         np.testing.assert_array_equal(peaks, [50, 250, 500, 800])
+
+    def test_alternating_intervals_preserve_instantaneous_heart_rates(self) -> None:
+        peaks = np.r_[0, np.cumsum([400, 900] * 3)]
+        result = calculate_rhythm(peaks, 1000)
+
+        self.assertAlmostEqual(result.mean_bpm, 92.3076923076923)
+        np.testing.assert_allclose(result.heart_rate_bpm, [150, 200 / 3] * 3)
+        self.assertAlmostEqual(result.min_bpm, 200 / 3)
+        self.assertEqual(result.max_bpm, 150)
 
     def test_single_interval_with_fractional_sampling_frequency(self) -> None:
         result = calculate_rhythm(np.array([10, 511]), 250.5)

@@ -51,6 +51,7 @@ class CsvExportTests(unittest.TestCase):
             "RR (мс)": "300", "Мгновенная ЧСС (уд/мин)": "200",
         })
         stats = _read_csv(output / "rhythm_statistics.csv")[0]
+        self.assertEqual(stats["Средняя ЧСС (уд/мин)"], "120")
         self.assertEqual(stats["Средняя длительность RR (мс)"], "500")
         self.assertEqual(stats["Стандартное отклонение RR (мс)"], "200")
         findings = _read_csv(output / "rhythm_findings.csv")

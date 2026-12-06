@@ -26,6 +26,8 @@ class RhythmRuleConfig:
 
 
 DEFAULT_RHYTHM_RULES = RhythmRuleConfig()
+_BPM_THRESHOLD_TOLERANCE = 1e-12
+_CV_THRESHOLD_TOLERANCE = 1e-12  # Допуск сравнения в процентных пунктах.
 
 
 class RhythmSign(Enum):
@@ -69,13 +71,14 @@ def analyze_rhythm(
 
         analyzed += 1
         rr = metrics.rr_ms[left:right]
-        mean_bpm = float(np.mean(metrics.heart_rate_bpm[left:right]))
-        cv_percent = float(np.std(rr, ddof=0) / np.mean(rr) * 100)
-        if mean_bpm < rules.slow_bpm:
+        mean_rr = float(np.mean(rr))
+        mean_bpm = 60000 / mean_rr
+        cv_percent = float(np.std(rr, ddof=0) / mean_rr * 100)
+        if rules.slow_bpm - mean_bpm > _BPM_THRESHOLD_TOLERANCE:
             findings.append(RhythmFinding(RhythmSign.SLOW, start, end, mean_bpm))
-        elif mean_bpm > rules.fast_bpm:
+        elif mean_bpm - rules.fast_bpm > _BPM_THRESHOLD_TOLERANCE:
             findings.append(RhythmFinding(RhythmSign.FAST, start, end, mean_bpm))
-        if cv_percent > rules.experimental_cv_percent:
+        if cv_percent - rules.experimental_cv_percent > _CV_THRESHOLD_TOLERANCE:
             findings.append(RhythmFinding(RhythmSign.HIGH_VARIABILITY, start, end, cv_percent))
 
     return RhythmAnalysis(tuple(findings), analyzed, window_count - analyzed)

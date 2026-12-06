@@ -1,8 +1,10 @@
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, Qt
+import numpy as np
+from PySide6.QtCore import QSignalBlocker, QThreadPool, Qt, Slot
 from PySide6.QtWidgets import (
     QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -12,10 +14,12 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
+from ecg_analyzer.core.filtering import MAX_FILTER_ORDER, FilterParameters
 from ecg_analyzer.data.wfdb_loader import (
     LoadedRecord,
     RecordLoadError,
@@ -23,16 +27,20 @@ from ecg_analyzer.data.wfdb_loader import (
     load_record,
 )
 from ecg_analyzer.ui.ecg_plot import EcgPlot
+from ecg_analyzer.ui.filter_task import FilterTask
 
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("ECG Analyzer")
-        self.resize(1050, 650)
+        self.resize(1050, 760)
 
         self._directory: Path | None = None
         self._record: LoadedRecord | None = None
+        self._filtered_signal: np.ndarray | None = None
+        self._filter_revision = 0
+        self._filter_running = False
 
         choose_directory = QPushButton("Выбрать папку с записями")
         choose_directory.clicked.connect(self._choose_directory)
@@ -66,6 +74,7 @@ class MainWindow(QMainWindow):
         panel.addWidget(QLabel("Информация о записи"))
         panel.addWidget(self._details)
         panel.addLayout(channel_info)
+        panel.addLayout(self._create_filter_controls())
         panel.addWidget(self._ecg_plot, 1)
 
         listing = QVBoxLayout()
@@ -83,6 +92,98 @@ class MainWindow(QMainWindow):
         layout.addLayout(content)
         self.setCentralWidget(central)
         self._show_record(None)
+
+    def _create_filter_controls(self) -> QVBoxLayout:
+        self._low_cutoff = QDoubleSpinBox()
+        self._high_cutoff = QDoubleSpinBox()
+        self._filter_order = QSpinBox()
+        self._filter_order.setRange(1, MAX_FILTER_ORDER)
+        parameters = QHBoxLayout()
+        for label, field in (("Нижняя частота", self._low_cutoff), ("Верхняя частота", self._high_cutoff)):
+            field.setDecimals(3)
+            field.setSuffix(" Гц")
+            parameters.addWidget(QLabel(label))
+            parameters.addWidget(field)
+        parameters.addWidget(QLabel("Порядок N"))
+        parameters.addWidget(self._filter_order)
+        parameters.addStretch()
+
+        self._apply_filter_button = QPushButton("Применить фильтр")
+        self._apply_filter_button.clicked.connect(self._apply_filter)
+        self._reset_filter_button = QPushButton("Сбросить параметры")
+        self._reset_filter_button.clicked.connect(self._reset_filter_parameters)
+        self._filter_status = QLabel()
+        self._filter_status.setTextFormat(Qt.TextFormat.PlainText)
+        self._filter_status.setWordWrap(True)
+        actions = QHBoxLayout()
+        actions.addWidget(self._apply_filter_button)
+        actions.addWidget(self._reset_filter_button)
+        actions.addWidget(self._filter_status, 1)
+
+        controls = QVBoxLayout()
+        controls.addLayout(parameters)
+        controls.addLayout(actions)
+        self._reset_filter_parameters()
+        return controls
+
+    def _reset_filter_parameters(self) -> None:
+        defaults = FilterParameters()
+        self._low_cutoff.setValue(defaults.low_hz)
+        self._high_cutoff.setValue(defaults.high_hz)
+        self._filter_order.setValue(defaults.order)
+
+    def _update_filter_controls(self) -> None:
+        ready = self._record is not None and self._channels.currentIndex() >= 0 and not self._filter_running
+        for widget in (
+            self._low_cutoff, self._high_cutoff, self._filter_order,
+            self._apply_filter_button, self._reset_filter_button,
+        ):
+            widget.setEnabled(ready)
+
+    def _clear_filter_result(self) -> None:
+        self._filter_revision += 1
+        self._filtered_signal = None
+        self._ecg_plot.clear_filtered()
+        self._filter_status.clear()
+        self._update_filter_controls()
+
+    def _apply_filter(self) -> None:
+        index = self._channels.currentIndex()
+        if self._record is None or index < 0 or self._filter_running:
+            return
+        signal = self._record.signal
+        parameters = FilterParameters(
+            self._low_cutoff.value(), self._high_cutoff.value(), self._filter_order.value()
+        )
+        task = FilterTask(self._filter_revision, signal.p_signal[:, index], signal.fs, parameters)
+        task.signals.finished.connect(self._finish_filter, Qt.ConnectionType.QueuedConnection)
+        self._filter_running = True
+        self._filter_status.setText("Фильтрация…")
+        self._update_filter_controls()
+        QThreadPool.globalInstance().start(task)
+
+    @Slot(int, object, object, str)
+    def _finish_filter(
+        self, revision: int, parameters: FilterParameters, filtered: np.ndarray | None, error: str
+    ) -> None:
+        self._filter_running = False
+        self._update_filter_controls()
+        if revision != self._filter_revision or self._record is None:
+            return
+        if filtered is None:
+            if self._filtered_signal is not None:
+                error += " Предыдущий результат сохранён."
+            self._filter_status.setText(error)
+            return
+
+        index = self._channels.currentIndex()
+        signal = self._record.signal
+        self._filtered_signal = filtered
+        self._ecg_plot.show_filtered(filtered, signal.sig_name[index], signal.units[index])
+        locale = self._low_cutoff.locale()
+        low = locale.toString(parameters.low_hz, "g", 8)
+        high = locale.toString(parameters.high_hz, "g", 8)
+        self._filter_status.setText(f"Применено {low}–{high} Гц, N = {parameters.order}")
 
     def _dialog_directory(self) -> str:
         return str(self._directory or Path.cwd())
@@ -150,9 +251,12 @@ class MainWindow(QMainWindow):
             self._details.setText("Запись ЭКГ не открыта")
             self._units.setText("—")
             self._ecg_plot.clear_signal()
+            self._clear_filter_result()
             return
 
         signal = record.signal
+        for field in (self._low_cutoff, self._high_cutoff):
+            field.setMaximum(max(signal.fs / 2, field.value(), FilterParameters().high_hz))
         self._ecg_plot.set_time_axis(signal.sig_len, signal.fs)
         self._show_channel(self._channels.currentIndex())
         annotation_status = "Есть" if record.annotations is not None else "Нет"
@@ -169,6 +273,7 @@ class MainWindow(QMainWindow):
         )
 
     def _show_channel(self, index: int) -> None:
+        self._clear_filter_result()
         if self._record is None or index < 0:
             return
         signal = self._record.signal

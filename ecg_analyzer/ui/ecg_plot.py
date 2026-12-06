@@ -6,41 +6,63 @@ from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 from pyqtgraph import PlotWidget, ViewBox, mkPen
 
 
-class EcgPlot(QWidget):
-    DEFAULT_WINDOW_SECONDS = 10.0
-    TITLE = "Исходный сигнал ЭКГ"
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._time = np.empty(0)
-        self._duration = 0.0
-
-        palette = self.palette()
+class _SignalPlot(PlotWidget):
+    def __init__(self, title: str, palette: QPalette) -> None:
+        super().__init__(background=palette.color(QPalette.ColorRole.Base), enableMenu=False)
+        self._title = title
         self._text_color = palette.color(QPalette.ColorRole.Text)
-        plot = PlotWidget(background=palette.color(QPalette.ColorRole.Base), enableMenu=False)
-        self._plot = plot.getPlotItem()
-        self._plot.hideButtons()
-        self._plot.showGrid(x=True, y=True, alpha=0.25)
-        self._plot.setLabel("bottom", "Время", units="с")
+        self._item = self.getPlotItem()
+        self._item.hideButtons()
+        self._item.showGrid(x=True, y=True, alpha=0.25)
+        self._item.setLabel("bottom", "Время", units="с")
         for side in ("bottom", "left"):
-            axis = self._plot.getAxis(side)
+            axis = self._item.getAxis(side)
             axis.enableAutoSIPrefix(False)
             axis.setPen(self._text_color)
             axis.setTextPen(self._text_color)
+        self._item.getAxis("left").setWidth(85)
 
-        self._view = self._plot.getViewBox()
-        self._view.setMouseMode(ViewBox.PanMode)
-        self._view.setMouseEnabled(x=True, y=False)
-        self._view.setAutoVisible(y=True)
-        self._plot.setDownsampling(auto=True, mode="peak")
-        self._plot.setClipToView(True)
+        self.view = self._item.getViewBox()
+        self.view.setMouseMode(ViewBox.PanMode)
+        self.view.setMouseEnabled(x=True, y=False)
+        self.view.setAutoVisible(y=True)
+        self._item.setDownsampling(auto=True, mode="peak")
+        self._item.setClipToView(True)
         signal_color = palette.color(QPalette.ColorRole.Highlight)
-        self._curve = self._plot.plot(
+        self.curve = self._item.plot(
             pen=mkPen(signal_color, width=1),
             symbolBrush=signal_color,
             symbolPen=None,
             symbolSize=5,
         )
+
+    def display(
+        self, time: np.ndarray, amplitudes: np.ndarray, channel_name: str, units: str | None
+    ) -> None:
+        self._item.setTitle(f"{self._title} — {escape(channel_name)}", color=self._text_color)
+        self._item.setLabel("left", "Амплитуда", units=escape(units) if units else None)
+        self.curve.setData(time, amplitudes, symbol="o" if amplitudes.size == 1 else None)
+        self.view.enableAutoRange(y=True)
+
+    def clear_signal(self) -> None:
+        self.curve.clear()
+        self._item.setTitle(self._title, color=self._text_color)
+        self._item.setLabel("left", "Амплитуда", units=None)
+        self.view.setYRange(-1, 1, padding=0)
+
+
+class EcgPlot(QWidget):
+    DEFAULT_WINDOW_SECONDS = 10.0
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._time = np.empty(0)
+        self._duration = 0.0
+        self._syncing_time_range = False
+        self._raw = _SignalPlot("Исходный сигнал ЭКГ", self.palette())
+        self._filtered = _SignalPlot("Отфильтрованный сигнал ЭКГ", self.palette())
+        self._raw.view.sigXRangeChanged.connect(self._sync_time_range)
+        self._filtered.view.sigXRangeChanged.connect(self._sync_time_range)
 
         self._full_record = QPushButton("Вся запись")
         self._full_record.clicked.connect(self._show_full_record)
@@ -54,40 +76,60 @@ class EcgPlot(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(controls)
-        layout.addWidget(plot, 1)
+        layout.addWidget(self._raw, 1)
+        layout.addWidget(self._filtered, 1)
         self.clear_signal()
 
     def set_time_axis(self, sample_count: int, sample_rate: float) -> None:
-        self._curve.clear()
+        self._raw.clear_signal()
+        self._filtered.clear_signal()
         self._duration = sample_count / sample_rate
         self._time = np.arange(sample_count, dtype=np.float64)
         self._time /= sample_rate
-        self._view.setLimits(xMin=0, xMax=self._duration)
+        self._set_time_limits(self._duration)
         self._reset_zoom()
-        self._view.enableAutoRange(y=True)
 
     def show_signal(self, amplitudes: np.ndarray, channel_name: str, units: str | None) -> None:
-        self._plot.setTitle(f"{self.TITLE} — {escape(channel_name)}", color=self._text_color)
-        self._plot.setLabel("left", "Амплитуда", units=escape(units) if units else None)
-        self._curve.setData(self._time, amplitudes, symbol="o" if amplitudes.size == 1 else None)
+        self._raw.display(self._time, amplitudes, channel_name, units)
         self._full_record.setEnabled(True)
         self._reset.setEnabled(True)
 
+    def show_filtered(self, amplitudes: np.ndarray, channel_name: str, units: str | None) -> None:
+        self._filtered.display(self._time, amplitudes, channel_name, units)
+
+    def clear_filtered(self) -> None:
+        self._filtered.clear_signal()
+
     def clear_signal(self) -> None:
-        self._curve.clear()
+        self._raw.clear_signal()
+        self._filtered.clear_signal()
         self._time = np.empty(0)
         self._duration = 0.0
-        self._plot.setTitle(self.TITLE, color=self._text_color)
-        self._plot.setLabel("left", "Амплитуда", units=None)
-        self._view.setLimits(xMin=0, xMax=self.DEFAULT_WINDOW_SECONDS)
-        self._view.setRange(
-            xRange=(0, self.DEFAULT_WINDOW_SECONDS), yRange=(-1, 1), padding=0
-        )
+        self._set_time_limits(self.DEFAULT_WINDOW_SECONDS)
+        self._set_time_range(self.DEFAULT_WINDOW_SECONDS)
         self._full_record.setEnabled(False)
         self._reset.setEnabled(False)
 
+    def _set_time_limits(self, end: float) -> None:
+        for plot in (self._raw, self._filtered):
+            plot.view.setLimits(xMin=0, xMax=end)
+
+    def _set_time_range(self, end: float) -> None:
+        for plot in (self._raw, self._filtered):
+            plot.view.setXRange(0, end, padding=0)
+
+    def _sync_time_range(self, source: ViewBox, interval: tuple[float, float]) -> None:
+        if self._syncing_time_range:
+            return
+        target = self._filtered.view if source is self._raw.view else self._raw.view
+        self._syncing_time_range = True
+        try:
+            target.setXRange(*interval, padding=0)
+        finally:
+            self._syncing_time_range = False
+
     def _show_full_record(self) -> None:
-        self._view.setXRange(0, self._duration, padding=0)
+        self._set_time_range(self._duration)
 
     def _reset_zoom(self) -> None:
-        self._view.setXRange(0, min(self._duration, self.DEFAULT_WINDOW_SECONDS), padding=0)
+        self._set_time_range(min(self._duration, self.DEFAULT_WINDOW_SECONDS))

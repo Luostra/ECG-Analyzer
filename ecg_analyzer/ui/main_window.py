@@ -23,10 +23,11 @@ from PySide6.QtWidgets import (
 )
 
 from ecg_analyzer.core.filtering import MAX_FILTER_ORDER, FilterParameters, filter_ecg
-from ecg_analyzer.core.peak_accuracy import evaluate_peaks
+from ecg_analyzer.core.peak_accuracy import PeakAccuracy, evaluate_peaks
 from ecg_analyzer.core.r_peaks import detect_r_peaks
 from ecg_analyzer.core.rhythm import RhythmCalculationError, RhythmMetrics, calculate_rhythm
-from ecg_analyzer.core.rhythm_rules import analyze_rhythm
+from ecg_analyzer.core.rhythm_rules import RhythmAnalysis, analyze_rhythm
+from ecg_analyzer.data.csv_export import AnalysisExport, export_results
 from ecg_analyzer.data.wfdb_loader import (
     LoadedRecord,
     RecordLoadError,
@@ -53,6 +54,8 @@ class MainWindow(QMainWindow):
         self._filter_running = False
         self._peak_indices: np.ndarray | None = None
         self._rhythm_metrics: RhythmMetrics | None = None
+        self._rhythm_analysis: RhythmAnalysis | None = None
+        self._accuracy_metrics: PeakAccuracy | None = None
         self._peak_revision = 0
         self._peak_detection_running = False
 
@@ -60,9 +63,12 @@ class MainWindow(QMainWindow):
         choose_directory.clicked.connect(self._choose_directory)
         open_file = QPushButton("Открыть файл записи…")
         open_file.clicked.connect(self._open_file)
+        self._export_button = QPushButton("Экспорт результатов")
+        self._export_button.clicked.connect(self._export_results)
         buttons = QHBoxLayout()
         buttons.addWidget(choose_directory)
         buttons.addWidget(open_file)
+        buttons.addWidget(self._export_button)
         buttons.addStretch()
 
         self._directory_label = QLabel("Папка не выбрана")
@@ -184,6 +190,8 @@ class MainWindow(QMainWindow):
         self._peak_revision += 1
         self._peak_indices = None
         self._rhythm_metrics = None
+        self._rhythm_analysis = None
+        self._export_button.setEnabled(False)
         self._rhythm_panel.clear_metrics()
         self._rhythm_signs_panel.clear_findings()
         self._ecg_plot.clear_r_peaks()
@@ -225,6 +233,7 @@ class MainWindow(QMainWindow):
         self._reset_accuracy()
 
     def _reset_accuracy(self) -> None:
+        self._accuracy_metrics = None
         if self._record is None:
             self._accuracy_panel.reset("Откройте запись с эталонной разметкой.")
         elif self._record.annotation_problem:
@@ -245,6 +254,7 @@ class MainWindow(QMainWindow):
         if reference is None or not reference.size:
             return
         metrics = evaluate_peaks(self._peak_indices, reference, self._record.signal.fs)
+        self._accuracy_metrics = metrics
         self._accuracy_panel.show_metrics(metrics)
 
     def _show_rhythm_metrics(self, indices: np.ndarray, sample_rate: float, duration_s: float) -> None:
@@ -256,7 +266,37 @@ class MainWindow(QMainWindow):
         else:
             self._rhythm_metrics = metrics
             self._rhythm_panel.show_metrics(metrics)
-            self._rhythm_signs_panel.show_analysis(analyze_rhythm(metrics, duration_s))
+            self._rhythm_analysis = analyze_rhythm(metrics, duration_s)
+            self._rhythm_signs_panel.show_analysis(self._rhythm_analysis)
+            self._export_button.setEnabled(True)
+
+    def _export_results(self) -> None:
+        if not self._export_button.isEnabled():
+            return
+        revision = self._peak_revision
+        selection = QFileDialog.getExistingDirectory(self, "Папка для экспорта результатов", self._dialog_directory())
+        if not selection:
+            return
+
+        record, peaks = self._record, self._peak_indices
+        rhythm, analysis = self._rhythm_metrics, self._rhythm_analysis
+        channel = self._channels.currentIndex()
+        if (
+            revision != self._peak_revision or record is None or channel < 0
+            or peaks is None or rhythm is None or analysis is None
+        ):
+            QMessageBox.warning(self, "Экспорт результатов", "Результаты изменились. Выполните экспорт повторно.")
+            return
+        signal = record.signal
+        results = AnalysisExport(
+            signal.record_name, signal.sig_name[channel], signal.fs, peaks, rhythm, analysis, self._accuracy_metrics
+        )
+        try:
+            output = export_results(Path(selection), results)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Ошибка экспорта", f"Не удалось сохранить CSV.\n{error}")
+        else:
+            QMessageBox.information(self, "Экспорт результатов", f"Результаты сохранены в папке\n{output}")
 
     @Slot(float, float)
     def _show_rhythm_interval(self, start: float, end: float) -> None:

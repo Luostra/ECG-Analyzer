@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from enum import Enum, auto
+from enum import Enum
 from math import ceil, isfinite
 
 import numpy as np
@@ -29,9 +29,9 @@ DEFAULT_RHYTHM_RULES = RhythmRuleConfig()
 
 
 class RhythmSign(Enum):
-    SLOW = auto()
-    FAST = auto()
-    HIGH_VARIABILITY = auto()
+    SLOW = ("Замедленный ритм", "уд/мин")
+    FAST = ("Учащённый ритм", "уд/мин")
+    HIGH_VARIABILITY = ("Повышенная вариабельность RR", "%")
 
 
 @dataclass(frozen=True)

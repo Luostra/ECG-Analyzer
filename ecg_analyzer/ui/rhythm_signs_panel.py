@@ -10,17 +10,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ecg_analyzer.core.rhythm_rules import RhythmAnalysis, RhythmFinding, RhythmSign
+from ecg_analyzer.core.rhythm_rules import RhythmAnalysis, RhythmFinding
 
 
 class RhythmSignsPanel(QWidget):
     interval_requested = Signal(float, float)
-
-    _LABELS = {
-        RhythmSign.SLOW: ("Замедленный ритм", "уд/мин"),
-        RhythmSign.FAST: ("Учащённый ритм", "уд/мин"),
-        RhythmSign.HIGH_VARIABILITY: ("Повышенная вариабельность RR", "%"),
-    }
 
     def __init__(self) -> None:
         super().__init__()
@@ -67,7 +61,7 @@ class RhythmSignsPanel(QWidget):
         self._table.setRowCount(len(self._findings))
         locale = self.locale()
         for row, finding in enumerate(self._findings):
-            label, unit = self._LABELS[finding.sign]
+            label, unit = finding.sign.value
             start = locale.toString(finding.start_s, "g", 10)
             end = locale.toString(finding.end_s, "g", 10)
             value = locale.toString(finding.value, "f", 2)

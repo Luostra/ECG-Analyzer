@@ -26,6 +26,7 @@ from ecg_analyzer.core.filtering import MAX_FILTER_ORDER, FilterParameters, filt
 from ecg_analyzer.core.peak_accuracy import evaluate_peaks
 from ecg_analyzer.core.r_peaks import detect_r_peaks
 from ecg_analyzer.core.rhythm import RhythmCalculationError, RhythmMetrics, calculate_rhythm
+from ecg_analyzer.core.rhythm_rules import analyze_rhythm
 from ecg_analyzer.data.wfdb_loader import (
     LoadedRecord,
     RecordLoadError,
@@ -35,6 +36,7 @@ from ecg_analyzer.data.wfdb_loader import (
 from ecg_analyzer.ui.accuracy_panel import AccuracyPanel
 from ecg_analyzer.ui.ecg_plot import EcgPlot
 from ecg_analyzer.ui.rhythm_panel import RhythmPanel
+from ecg_analyzer.ui.rhythm_signs_panel import RhythmSignsPanel
 from ecg_analyzer.ui.signal_task import SignalTask
 
 
@@ -83,11 +85,14 @@ class MainWindow(QMainWindow):
 
         self._ecg_plot = EcgPlot()
         self._rhythm_panel = RhythmPanel()
+        self._rhythm_signs_panel = RhythmSignsPanel()
+        self._rhythm_signs_panel.interval_requested.connect(self._show_rhythm_interval)
         self._accuracy_panel = AccuracyPanel()
         self._accuracy_panel.evaluate_button.clicked.connect(self._evaluate_peaks)
         self._plot_tabs = QTabWidget()
         self._plot_tabs.addTab(self._ecg_plot, "ЭКГ")
         self._plot_tabs.addTab(self._rhythm_panel, "RR и ЧСС")
+        self._plot_tabs.addTab(self._rhythm_signs_panel, "Признаки ритма")
         self._plot_tabs.addTab(self._accuracy_panel, "Оценка точности")
         panel = QVBoxLayout()
         panel.addWidget(QLabel("Информация о записи"))
@@ -180,6 +185,7 @@ class MainWindow(QMainWindow):
         self._peak_indices = None
         self._rhythm_metrics = None
         self._rhythm_panel.clear_metrics()
+        self._rhythm_signs_panel.clear_findings()
         self._ecg_plot.clear_r_peaks()
         self._peak_status.setText("Найдено R-пиков: —")
         self._update_peak_controls()
@@ -195,6 +201,7 @@ class MainWindow(QMainWindow):
         task.signals.finished.connect(self._finish_peak_detection, Qt.ConnectionType.QueuedConnection)
         self._peak_status.setText("Поиск R-пиков…")
         self._rhythm_panel.clear_metrics("Поиск R-пиков…")
+        self._rhythm_signs_panel.clear_findings("Поиск R-пиков…")
         QThreadPool.globalInstance().start(task)
 
     @Slot(int, object, str)
@@ -206,11 +213,14 @@ class MainWindow(QMainWindow):
         self._peak_indices = indices
         if indices is None:
             self._peak_status.setText(f"Ошибка обнаружения R-пиков. {error}")
-            self._rhythm_panel.clear_metrics("Расчёт недоступен из-за ошибки обнаружения R-пиков.")
+            message = "Расчёт недоступен из-за ошибки обнаружения R-пиков."
+            self._rhythm_panel.clear_metrics(message)
+            self._rhythm_signs_panel.clear_findings(message)
         else:
             self._ecg_plot.show_r_peaks(indices, self._filtered_signal)
             self._peak_status.setText(f"Найдено R-пиков: {indices.size}")
-            self._show_rhythm_metrics(indices, self._record.signal.fs)
+            signal = self._record.signal
+            self._show_rhythm_metrics(indices, signal.fs, signal.sig_len / signal.fs)
         self._update_peak_controls()
         self._reset_accuracy()
 
@@ -237,14 +247,21 @@ class MainWindow(QMainWindow):
         metrics = evaluate_peaks(self._peak_indices, reference, self._record.signal.fs)
         self._accuracy_panel.show_metrics(metrics)
 
-    def _show_rhythm_metrics(self, indices: np.ndarray, sample_rate: float) -> None:
+    def _show_rhythm_metrics(self, indices: np.ndarray, sample_rate: float, duration_s: float) -> None:
         try:
             metrics = calculate_rhythm(indices, sample_rate)
         except RhythmCalculationError as error:
             self._rhythm_panel.clear_metrics(str(error))
+            self._rhythm_signs_panel.clear_findings(str(error))
         else:
             self._rhythm_metrics = metrics
             self._rhythm_panel.show_metrics(metrics)
+            self._rhythm_signs_panel.show_analysis(analyze_rhythm(metrics, duration_s))
+
+    @Slot(float, float)
+    def _show_rhythm_interval(self, start: float, end: float) -> None:
+        self._plot_tabs.setCurrentWidget(self._ecg_plot)
+        self._ecg_plot.show_interval(start, end)
 
     def _update_filter_controls(self) -> None:
         ready = self._record is not None and self._channels.currentIndex() >= 0 and not self._filter_running

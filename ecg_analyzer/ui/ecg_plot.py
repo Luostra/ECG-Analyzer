@@ -138,7 +138,7 @@ class EcgPlot(QWidget):
         self._time = np.empty(0)
         self._duration = 0.0
         self._set_time_limits(self.DEFAULT_WINDOW_SECONDS)
-        self._set_time_range(self.DEFAULT_WINDOW_SECONDS)
+        self.show_interval(0, self.DEFAULT_WINDOW_SECONDS)
         self._full_record.setEnabled(False)
         self._reset.setEnabled(False)
 
@@ -146,9 +146,9 @@ class EcgPlot(QWidget):
         for plot in (self._raw, self._filtered):
             plot.view.setLimits(xMin=0, xMax=end)
 
-    def _set_time_range(self, end: float) -> None:
+    def show_interval(self, start: float, end: float) -> None:
         for plot in (self._raw, self._filtered):
-            plot.view.setXRange(0, end, padding=0)
+            plot.view.setXRange(start, end, padding=0)
 
     def _sync_time_range(self, source: ViewBox, interval: tuple[float, float]) -> None:
         if self._syncing_time_range:
@@ -161,7 +161,7 @@ class EcgPlot(QWidget):
             self._syncing_time_range = False
 
     def _show_full_record(self) -> None:
-        self._set_time_range(self._duration)
+        self.show_interval(0, self._duration)
 
     def _reset_zoom(self) -> None:
-        self._set_time_range(min(self._duration, self.DEFAULT_WINDOW_SECONDS))
+        self.show_interval(0, min(self._duration, self.DEFAULT_WINDOW_SECONDS))

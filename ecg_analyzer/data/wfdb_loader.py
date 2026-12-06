@@ -2,7 +2,12 @@ from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
 
+import numpy as np
 import wfdb
+
+
+# Коды сердечных сокращений из таблицы аннотаций PhysioNet.
+_BEAT_SYMBOLS = frozenset("NLRBAaJSVrFejnE/fQ?")
 
 
 class RecordLoadError(ValueError):
@@ -14,6 +19,7 @@ class LoadedRecord:
     signal: wfdb.Record
     annotations: wfdb.Annotation | None
     annotation_problem: bool = False
+    reference_beats: np.ndarray | None = None
 
 
 def list_headers(directory: Path) -> list[Path]:
@@ -58,13 +64,19 @@ def load_record(header: Path) -> LoadedRecord:
 
     try:
         annotations = wfdb.rdann(record_path, "atr")
-        if not len(annotations.sample) or (
-            (annotations.sample < 0) | (annotations.sample >= signal.sig_len)
-        ).any():
+        samples = annotations.sample
+        if (
+            samples.ndim != 1 or not samples.size or samples.dtype.kind not in "iu"
+            or len(annotations.symbol) != samples.size
+            or ((samples < 0) | (samples >= signal.sig_len)).any()
+            or (samples[1:] < samples[:-1]).any()
+        ):
             return LoadedRecord(signal, None, annotation_problem=True)
+        beat_mask = [symbol in _BEAT_SYMBOLS for symbol in annotations.symbol]
+        reference_beats = np.unique(samples[beat_mask]).astype(np.intp, copy=False)
     except FileNotFoundError:
         return LoadedRecord(signal, None)
     except Exception:
         return LoadedRecord(signal, None, annotation_problem=True)
 
-    return LoadedRecord(signal, annotations)
+    return LoadedRecord(signal, annotations, reference_beats=reference_beats)

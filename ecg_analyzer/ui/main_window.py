@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from ecg_analyzer.core.filtering import MAX_FILTER_ORDER, FilterParameters, filter_ecg
+from ecg_analyzer.core.peak_accuracy import evaluate_peaks
 from ecg_analyzer.core.r_peaks import detect_r_peaks
 from ecg_analyzer.core.rhythm import RhythmCalculationError, RhythmMetrics, calculate_rhythm
 from ecg_analyzer.data.wfdb_loader import (
@@ -31,6 +32,7 @@ from ecg_analyzer.data.wfdb_loader import (
     list_headers,
     load_record,
 )
+from ecg_analyzer.ui.accuracy_panel import AccuracyPanel
 from ecg_analyzer.ui.ecg_plot import EcgPlot
 from ecg_analyzer.ui.rhythm_panel import RhythmPanel
 from ecg_analyzer.ui.signal_task import SignalTask
@@ -81,9 +83,12 @@ class MainWindow(QMainWindow):
 
         self._ecg_plot = EcgPlot()
         self._rhythm_panel = RhythmPanel()
+        self._accuracy_panel = AccuracyPanel()
+        self._accuracy_panel.evaluate_button.clicked.connect(self._evaluate_peaks)
         self._plot_tabs = QTabWidget()
         self._plot_tabs.addTab(self._ecg_plot, "ЭКГ")
         self._plot_tabs.addTab(self._rhythm_panel, "RR и ЧСС")
+        self._plot_tabs.addTab(self._accuracy_panel, "Оценка точности")
         panel = QVBoxLayout()
         panel.addWidget(QLabel("Информация о записи"))
         panel.addWidget(self._details)
@@ -178,6 +183,7 @@ class MainWindow(QMainWindow):
         self._ecg_plot.clear_r_peaks()
         self._peak_status.setText("Найдено R-пиков: —")
         self._update_peak_controls()
+        self._reset_accuracy()
 
     def _detect_peaks(self) -> None:
         if self._record is None or self._filtered_signal is None or not self._detect_peaks_button.isEnabled():
@@ -206,6 +212,30 @@ class MainWindow(QMainWindow):
             self._peak_status.setText(f"Найдено R-пиков: {indices.size}")
             self._show_rhythm_metrics(indices, self._record.signal.fs)
         self._update_peak_controls()
+        self._reset_accuracy()
+
+    def _reset_accuracy(self) -> None:
+        if self._record is None:
+            self._accuracy_panel.reset("Откройте запись с эталонной разметкой.")
+        elif self._record.annotation_problem:
+            self._accuracy_panel.reset("Файл .atr повреждён или не читается.")
+        elif self._record.reference_beats is None:
+            self._accuracy_panel.reset("Для этой записи отсутствует файл .atr.")
+        elif not self._record.reference_beats.size:
+            self._accuracy_panel.reset("В разметке нет меток сердечных сокращений.")
+        elif self._peak_indices is None:
+            self._accuracy_panel.reset("Обнаружьте R-пики для оценки точности.")
+        else:
+            self._accuracy_panel.reset("", ready=True)
+
+    def _evaluate_peaks(self) -> None:
+        if self._record is None or self._peak_indices is None:
+            return
+        reference = self._record.reference_beats
+        if reference is None or not reference.size:
+            return
+        metrics = evaluate_peaks(self._peak_indices, reference, self._record.signal.fs)
+        self._accuracy_panel.show_metrics(metrics)
 
     def _show_rhythm_metrics(self, indices: np.ndarray, sample_rate: float) -> None:
         try:
@@ -269,6 +299,8 @@ class MainWindow(QMainWindow):
         parameters, filtered = result
         self._filtered_signal = filtered
         self._ecg_plot.show_filtered(filtered, signal.sig_name[index], signal.units[index])
+        if self._record.reference_beats is not None:
+            self._ecg_plot.show_reference_beats(self._record.reference_beats, filtered)
         self._update_peak_controls()
         locale = self._low_cutoff.locale()
         low = locale.toString(parameters.low_hz, "g", 8)

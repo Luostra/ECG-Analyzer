@@ -2,7 +2,7 @@ from html import escape
 
 import numpy as np
 from PySide6.QtGui import QPalette
-from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 from pyqtgraph import PlotWidget, ScatterPlotItem, ViewBox, mkPen
 
 
@@ -71,6 +71,10 @@ class EcgPlot(QWidget):
         )
         self._r_peak_markers.setZValue(10)
         self._filtered.addItem(self._r_peak_markers, ignoreBounds=True)
+        self._reference_markers = ScatterPlotItem(size=14, brush=None, pen=mkPen("#29976d", width=2))
+        self._reference_markers.setZValue(11)
+        self._filtered.addItem(self._reference_markers, ignoreBounds=True)
+        self._reference_markers.hide()
         self._raw.view.sigXRangeChanged.connect(self._sync_time_range)
         self._filtered.view.sigXRangeChanged.connect(self._sync_time_range)
 
@@ -78,9 +82,12 @@ class EcgPlot(QWidget):
         self._full_record.clicked.connect(self._show_full_record)
         self._reset = QPushButton("Сбросить масштаб")
         self._reset.clicked.connect(self._reset_zoom)
+        self._show_reference = QCheckBox("Показать эталонные метки")
+        self._show_reference.toggled.connect(self._reference_markers.setVisible)
         controls = QHBoxLayout()
         controls.addWidget(self._full_record)
         controls.addWidget(self._reset)
+        controls.addWidget(self._show_reference)
         controls.addStretch()
 
         layout = QVBoxLayout(self)
@@ -116,12 +123,18 @@ class EcgPlot(QWidget):
     def clear_r_peaks(self) -> None:
         self._r_peak_markers.clear()
 
+    def show_reference_beats(self, indices: np.ndarray, amplitudes: np.ndarray) -> None:
+        self._reference_markers.setData(x=self._time[indices], y=amplitudes[indices])
+        self._show_reference.setEnabled(indices.size > 0)
+
     def clear_filtered(self) -> None:
         self._filtered.clear_signal()
+        self._reference_markers.clear()
+        self._show_reference.setEnabled(False)
 
     def clear_signal(self) -> None:
         self._raw.clear_signal()
-        self._filtered.clear_signal()
+        self.clear_filtered()
         self._time = np.empty(0)
         self._duration = 0.0
         self._set_time_limits(self.DEFAULT_WINDOW_SECONDS)

@@ -3,7 +3,7 @@ from html import escape
 import numpy as np
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
-from pyqtgraph import PlotWidget, ViewBox, mkPen
+from pyqtgraph import PlotWidget, ScatterPlotItem, ViewBox, mkPen
 
 
 class _SignalPlot(PlotWidget):
@@ -61,6 +61,11 @@ class EcgPlot(QWidget):
         self._syncing_time_range = False
         self._raw = _SignalPlot("Исходный сигнал ЭКГ", self.palette())
         self._filtered = _SignalPlot("Отфильтрованный сигнал ЭКГ", self.palette())
+        self._r_peak_markers = ScatterPlotItem(
+            size=9, brush="#e05235", pen=mkPen(self.palette().color(QPalette.ColorRole.Base))
+        )
+        self._r_peak_markers.setZValue(10)
+        self._filtered.addItem(self._r_peak_markers, ignoreBounds=True)
         self._raw.view.sigXRangeChanged.connect(self._sync_time_range)
         self._filtered.view.sigXRangeChanged.connect(self._sync_time_range)
 
@@ -96,6 +101,15 @@ class EcgPlot(QWidget):
 
     def show_filtered(self, amplitudes: np.ndarray, channel_name: str, units: str | None) -> None:
         self._filtered.display(self._time, amplitudes, channel_name, units)
+
+    def show_r_peaks(self, indices: np.ndarray, amplitudes: np.ndarray) -> None:
+        self._r_peak_markers.setData(x=self._time[indices], y=amplitudes[indices])
+
+    def set_r_peaks_visible(self, visible: bool) -> None:
+        self._r_peak_markers.setVisible(visible)
+
+    def clear_r_peaks(self) -> None:
+        self._r_peak_markers.clear()
 
     def clear_filtered(self) -> None:
         self._filtered.clear_signal()

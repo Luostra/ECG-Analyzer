@@ -1,8 +1,10 @@
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QSignalBlocker, QThreadPool, Qt, Slot
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
@@ -19,7 +21,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ecg_analyzer.core.filtering import MAX_FILTER_ORDER, FilterParameters
+from ecg_analyzer.core.filtering import MAX_FILTER_ORDER, FilterParameters, filter_ecg
+from ecg_analyzer.core.r_peaks import detect_r_peaks
 from ecg_analyzer.data.wfdb_loader import (
     LoadedRecord,
     RecordLoadError,
@@ -27,7 +30,7 @@ from ecg_analyzer.data.wfdb_loader import (
     load_record,
 )
 from ecg_analyzer.ui.ecg_plot import EcgPlot
-from ecg_analyzer.ui.filter_task import FilterTask
+from ecg_analyzer.ui.signal_task import SignalTask
 
 
 class MainWindow(QMainWindow):
@@ -41,6 +44,9 @@ class MainWindow(QMainWindow):
         self._filtered_signal: np.ndarray | None = None
         self._filter_revision = 0
         self._filter_running = False
+        self._peak_indices: np.ndarray | None = None
+        self._peak_revision = 0
+        self._peak_detection_running = False
 
         choose_directory = QPushButton("Выбрать папку с записями")
         choose_directory.clicked.connect(self._choose_directory)
@@ -75,6 +81,7 @@ class MainWindow(QMainWindow):
         panel.addWidget(self._details)
         panel.addLayout(channel_info)
         panel.addLayout(self._create_filter_controls())
+        panel.addLayout(self._create_peak_controls())
         panel.addWidget(self._ecg_plot, 1)
 
         listing = QVBoxLayout()
@@ -132,6 +139,61 @@ class MainWindow(QMainWindow):
         self._high_cutoff.setValue(defaults.high_hz)
         self._filter_order.setValue(defaults.order)
 
+    def _create_peak_controls(self) -> QHBoxLayout:
+        self._detect_peaks_button = QPushButton("Обнаружить R-пики")
+        self._detect_peaks_button.clicked.connect(self._detect_peaks)
+        self._show_peak_markers = QCheckBox("Показать маркеры")
+        self._show_peak_markers.setChecked(True)
+        self._show_peak_markers.toggled.connect(self._ecg_plot.set_r_peaks_visible)
+        self._peak_status = QLabel()
+        self._peak_status.setTextFormat(Qt.TextFormat.PlainText)
+        self._peak_status.setWordWrap(True)
+        controls = QHBoxLayout()
+        controls.addWidget(self._detect_peaks_button)
+        controls.addWidget(self._show_peak_markers)
+        controls.addWidget(self._peak_status, 1)
+        return controls
+
+    def _update_peak_controls(self) -> None:
+        self._detect_peaks_button.setEnabled(
+            self._filtered_signal is not None and not self._filter_running and not self._peak_detection_running
+        )
+        self._show_peak_markers.setEnabled(
+            self._peak_indices is not None and self._peak_indices.size > 0
+        )
+
+    def _clear_peak_result(self) -> None:
+        self._peak_revision += 1
+        self._peak_indices = None
+        self._ecg_plot.clear_r_peaks()
+        self._peak_status.setText("Найдено R-пиков: —")
+        self._update_peak_controls()
+
+    def _detect_peaks(self) -> None:
+        if self._record is None or self._filtered_signal is None or not self._detect_peaks_button.isEnabled():
+            return
+        self._peak_detection_running = True
+        self._clear_peak_result()
+        operation = partial(detect_r_peaks, self._filtered_signal, self._record.signal.fs)
+        task = SignalTask(self._peak_revision, operation)
+        task.signals.finished.connect(self._finish_peak_detection, Qt.ConnectionType.QueuedConnection)
+        self._peak_status.setText("Поиск R-пиков…")
+        QThreadPool.globalInstance().start(task)
+
+    @Slot(int, object, str)
+    def _finish_peak_detection(self, revision: int, indices: np.ndarray | None, error: str) -> None:
+        self._peak_detection_running = False
+        if revision != self._peak_revision or self._filtered_signal is None:
+            self._update_peak_controls()
+            return
+        self._peak_indices = indices
+        if indices is None:
+            self._peak_status.setText(f"Ошибка обнаружения R-пиков. {error}")
+        else:
+            self._ecg_plot.show_r_peaks(indices, self._filtered_signal)
+            self._peak_status.setText(f"Найдено R-пиков: {indices.size}")
+        self._update_peak_controls()
+
     def _update_filter_controls(self) -> None:
         ready = self._record is not None and self._channels.currentIndex() >= 0 and not self._filter_running
         for widget in (
@@ -146,6 +208,7 @@ class MainWindow(QMainWindow):
         self._ecg_plot.clear_filtered()
         self._filter_status.clear()
         self._update_filter_controls()
+        self._clear_peak_result()
 
     def _apply_filter(self) -> None:
         index = self._channels.currentIndex()
@@ -155,22 +218,25 @@ class MainWindow(QMainWindow):
         parameters = FilterParameters(
             self._low_cutoff.value(), self._high_cutoff.value(), self._filter_order.value()
         )
-        task = FilterTask(self._filter_revision, signal.p_signal[:, index], signal.fs, parameters)
+        samples, sample_rate = signal.p_signal[:, index], signal.fs
+        task = SignalTask(self._filter_revision, lambda: (parameters, filter_ecg(samples, sample_rate, parameters)))
         task.signals.finished.connect(self._finish_filter, Qt.ConnectionType.QueuedConnection)
         self._filter_running = True
+        self._clear_peak_result()
         self._filter_status.setText("Фильтрация…")
         self._update_filter_controls()
         QThreadPool.globalInstance().start(task)
 
-    @Slot(int, object, object, str)
+    @Slot(int, object, str)
     def _finish_filter(
-        self, revision: int, parameters: FilterParameters, filtered: np.ndarray | None, error: str
+        self, revision: int, result: tuple[FilterParameters, np.ndarray] | None, error: str
     ) -> None:
         self._filter_running = False
         self._update_filter_controls()
+        self._update_peak_controls()
         if revision != self._filter_revision or self._record is None:
             return
-        if filtered is None:
+        if result is None:
             if self._filtered_signal is not None:
                 error += " Предыдущий результат сохранён."
             self._filter_status.setText(error)
@@ -178,8 +244,10 @@ class MainWindow(QMainWindow):
 
         index = self._channels.currentIndex()
         signal = self._record.signal
+        parameters, filtered = result
         self._filtered_signal = filtered
         self._ecg_plot.show_filtered(filtered, signal.sig_name[index], signal.units[index])
+        self._update_peak_controls()
         locale = self._low_cutoff.locale()
         low = locale.toString(parameters.low_hz, "g", 8)
         high = locale.toString(parameters.high_hz, "g", 8)

@@ -22,13 +22,14 @@ from ecg_analyzer.data.wfdb_loader import (
     list_headers,
     load_record,
 )
+from ecg_analyzer.ui.ecg_plot import EcgPlot
 
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("ECG Analyzer")
-        self.resize(800, 500)
+        self.resize(1050, 650)
 
         self._directory: Path | None = None
         self._record: LoadedRecord | None = None
@@ -49,7 +50,7 @@ class MainWindow(QMainWindow):
         self._records.currentItemChanged.connect(self._open_list_item)
 
         self._channels = QComboBox()
-        self._channels.currentIndexChanged.connect(self._show_channel_units)
+        self._channels.currentIndexChanged.connect(self._show_channel)
         self._details = QLabel()
         self._details.setTextFormat(Qt.TextFormat.PlainText)
         self._details.setWordWrap(True)
@@ -60,11 +61,12 @@ class MainWindow(QMainWindow):
         channel_info.addRow("Канал", self._channels)
         channel_info.addRow("Единицы сигнала", self._units)
 
+        self._ecg_plot = EcgPlot()
         panel = QVBoxLayout()
         panel.addWidget(QLabel("Информация о записи"))
         panel.addWidget(self._details)
         panel.addLayout(channel_info)
-        panel.addStretch()
+        panel.addWidget(self._ecg_plot, 1)
 
         listing = QVBoxLayout()
         listing.addWidget(QLabel("Записи в папке"))
@@ -73,7 +75,7 @@ class MainWindow(QMainWindow):
 
         content = QHBoxLayout()
         content.addLayout(listing, 1)
-        content.addLayout(panel, 2)
+        content.addLayout(panel, 3)
 
         central = QWidget()
         layout = QVBoxLayout(central)
@@ -144,13 +146,15 @@ class MainWindow(QMainWindow):
             self._channels.setEnabled(record is not None)
             if record is not None:
                 self._channels.addItems(record.signal.sig_name)
-        self._show_channel_units(self._channels.currentIndex())
-
         if record is None:
             self._details.setText("Запись ЭКГ не открыта")
+            self._units.setText("—")
+            self._ecg_plot.clear_signal()
             return
 
         signal = record.signal
+        self._ecg_plot.set_time_axis(signal.sig_len, signal.fs)
+        self._show_channel(self._channels.currentIndex())
         annotation_status = "Есть" if record.annotations is not None else "Нет"
         if record.annotation_problem:
             annotation_status = "Файл .atr повреждён или не читается"
@@ -164,6 +168,10 @@ class MainWindow(QMainWindow):
             f"Эталонные аннотации: {annotation_status}"
         )
 
-    def _show_channel_units(self, index: int) -> None:
-        units = self._record.signal.units[index] if self._record is not None and index >= 0 else None
+    def _show_channel(self, index: int) -> None:
+        if self._record is None or index < 0:
+            return
+        signal = self._record.signal
+        units = signal.units[index]
         self._units.setText(units or "—")
+        self._ecg_plot.show_signal(signal.p_signal[:, index], signal.sig_name[index], units)

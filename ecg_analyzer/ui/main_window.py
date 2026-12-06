@@ -17,12 +17,14 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from ecg_analyzer.core.filtering import MAX_FILTER_ORDER, FilterParameters, filter_ecg
 from ecg_analyzer.core.r_peaks import detect_r_peaks
+from ecg_analyzer.core.rhythm import RhythmCalculationError, RhythmMetrics, calculate_rhythm
 from ecg_analyzer.data.wfdb_loader import (
     LoadedRecord,
     RecordLoadError,
@@ -30,6 +32,7 @@ from ecg_analyzer.data.wfdb_loader import (
     load_record,
 )
 from ecg_analyzer.ui.ecg_plot import EcgPlot
+from ecg_analyzer.ui.rhythm_panel import RhythmPanel
 from ecg_analyzer.ui.signal_task import SignalTask
 
 
@@ -45,6 +48,7 @@ class MainWindow(QMainWindow):
         self._filter_revision = 0
         self._filter_running = False
         self._peak_indices: np.ndarray | None = None
+        self._rhythm_metrics: RhythmMetrics | None = None
         self._peak_revision = 0
         self._peak_detection_running = False
 
@@ -76,13 +80,17 @@ class MainWindow(QMainWindow):
         channel_info.addRow("Единицы сигнала", self._units)
 
         self._ecg_plot = EcgPlot()
+        self._rhythm_panel = RhythmPanel()
+        self._plot_tabs = QTabWidget()
+        self._plot_tabs.addTab(self._ecg_plot, "ЭКГ")
+        self._plot_tabs.addTab(self._rhythm_panel, "RR и ЧСС")
         panel = QVBoxLayout()
         panel.addWidget(QLabel("Информация о записи"))
         panel.addWidget(self._details)
         panel.addLayout(channel_info)
         panel.addLayout(self._create_filter_controls())
         panel.addLayout(self._create_peak_controls())
-        panel.addWidget(self._ecg_plot, 1)
+        panel.addWidget(self._plot_tabs, 1)
 
         listing = QVBoxLayout()
         listing.addWidget(QLabel("Записи в папке"))
@@ -165,6 +173,8 @@ class MainWindow(QMainWindow):
     def _clear_peak_result(self) -> None:
         self._peak_revision += 1
         self._peak_indices = None
+        self._rhythm_metrics = None
+        self._rhythm_panel.clear_metrics()
         self._ecg_plot.clear_r_peaks()
         self._peak_status.setText("Найдено R-пиков: —")
         self._update_peak_controls()
@@ -178,21 +188,33 @@ class MainWindow(QMainWindow):
         task = SignalTask(self._peak_revision, operation)
         task.signals.finished.connect(self._finish_peak_detection, Qt.ConnectionType.QueuedConnection)
         self._peak_status.setText("Поиск R-пиков…")
+        self._rhythm_panel.clear_metrics("Поиск R-пиков…")
         QThreadPool.globalInstance().start(task)
 
     @Slot(int, object, str)
     def _finish_peak_detection(self, revision: int, indices: np.ndarray | None, error: str) -> None:
         self._peak_detection_running = False
-        if revision != self._peak_revision or self._filtered_signal is None:
+        if revision != self._peak_revision or self._filtered_signal is None or self._record is None:
             self._update_peak_controls()
             return
         self._peak_indices = indices
         if indices is None:
             self._peak_status.setText(f"Ошибка обнаружения R-пиков. {error}")
+            self._rhythm_panel.clear_metrics("Расчёт недоступен из-за ошибки обнаружения R-пиков.")
         else:
             self._ecg_plot.show_r_peaks(indices, self._filtered_signal)
             self._peak_status.setText(f"Найдено R-пиков: {indices.size}")
+            self._show_rhythm_metrics(indices, self._record.signal.fs)
         self._update_peak_controls()
+
+    def _show_rhythm_metrics(self, indices: np.ndarray, sample_rate: float) -> None:
+        try:
+            metrics = calculate_rhythm(indices, sample_rate)
+        except RhythmCalculationError as error:
+            self._rhythm_panel.clear_metrics(str(error))
+        else:
+            self._rhythm_metrics = metrics
+            self._rhythm_panel.show_metrics(metrics)
 
     def _update_filter_controls(self) -> None:
         ready = self._record is not None and self._channels.currentIndex() >= 0 and not self._filter_running

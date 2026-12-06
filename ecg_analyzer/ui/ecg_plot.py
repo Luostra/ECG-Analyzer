@@ -6,10 +6,14 @@ from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 from pyqtgraph import PlotWidget, ScatterPlotItem, ViewBox, mkPen
 
 
-class _SignalPlot(PlotWidget):
-    def __init__(self, title: str, palette: QPalette) -> None:
+class TimeSeriesPlot(PlotWidget):
+    def __init__(
+        self, title: str, palette: QPalette, value_label: str, default_units: str | None = None
+    ) -> None:
         super().__init__(background=palette.color(QPalette.ColorRole.Base), enableMenu=False)
         self._title = title
+        self._value_label = value_label
+        self._default_units = default_units
         self._text_color = palette.color(QPalette.ColorRole.Text)
         self._item = self.getPlotItem()
         self._item.hideButtons()
@@ -37,17 +41,18 @@ class _SignalPlot(PlotWidget):
         )
 
     def display(
-        self, time: np.ndarray, amplitudes: np.ndarray, channel_name: str, units: str | None
+        self, time: np.ndarray, values: np.ndarray, series_name: str | None = None, units: str | None = None
     ) -> None:
-        self._item.setTitle(f"{self._title} — {escape(channel_name)}", color=self._text_color)
-        self._item.setLabel("left", "Амплитуда", units=escape(units) if units else None)
-        self.curve.setData(time, amplitudes, symbol="o" if amplitudes.size == 1 else None)
+        title = f"{self._title} — {escape(series_name)}" if series_name else self._title
+        self._item.setTitle(title, color=self._text_color)
+        self._item.setLabel("left", self._value_label, units=escape(units) if units else self._default_units)
+        self.curve.setData(time, values, symbol="o" if values.size == 1 else None)
         self.view.enableAutoRange(y=True)
 
     def clear_signal(self) -> None:
         self.curve.clear()
         self._item.setTitle(self._title, color=self._text_color)
-        self._item.setLabel("left", "Амплитуда", units=None)
+        self._item.setLabel("left", self._value_label, units=self._default_units)
         self.view.setYRange(-1, 1, padding=0)
 
 
@@ -59,8 +64,8 @@ class EcgPlot(QWidget):
         self._time = np.empty(0)
         self._duration = 0.0
         self._syncing_time_range = False
-        self._raw = _SignalPlot("Исходный сигнал ЭКГ", self.palette())
-        self._filtered = _SignalPlot("Отфильтрованный сигнал ЭКГ", self.palette())
+        self._raw = TimeSeriesPlot("Исходный сигнал ЭКГ", self.palette(), "Амплитуда")
+        self._filtered = TimeSeriesPlot("Отфильтрованный сигнал ЭКГ", self.palette(), "Амплитуда")
         self._r_peak_markers = ScatterPlotItem(
             size=9, brush="#e05235", pen=mkPen(self.palette().color(QPalette.ColorRole.Base))
         )

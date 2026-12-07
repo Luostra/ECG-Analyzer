@@ -8,7 +8,10 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
+    QFrame,
     QFormLayout,
+    QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -16,6 +19,9 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSplitter,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -45,7 +51,6 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("ECG Analyzer")
-        self.resize(1050, 760)
 
         self._directory: Path | None = None
         self._record: LoadedRecord | None = None
@@ -64,6 +69,7 @@ class MainWindow(QMainWindow):
         open_file = QPushButton("Открыть файл записи…")
         open_file.clicked.connect(self._open_file)
         self._export_button = QPushButton("Экспорт результатов")
+        self._export_button.setToolTip("Сохранить рассчитанные показатели в CSV")
         self._export_button.clicked.connect(self._export_results)
         buttons = QHBoxLayout()
         buttons.addWidget(choose_directory)
@@ -74,20 +80,30 @@ class MainWindow(QMainWindow):
         self._directory_label = QLabel("Папка не выбрана")
         self._directory_label.setTextFormat(Qt.TextFormat.PlainText)
         self._directory_label.setWordWrap(True)
+        self._directory_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._records = QListWidget()
+        self._records.setMaximumHeight(8 * self._records.fontMetrics().lineSpacing())
         self._records.currentItemChanged.connect(self._open_list_item)
 
         self._channels = QComboBox()
+        self._channels.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._channels.setMinimumContentsLength(8)
         self._channels.currentIndexChanged.connect(self._show_channel)
         self._details = QLabel()
         self._details.setTextFormat(Qt.TextFormat.PlainText)
         self._details.setWordWrap(True)
+        self._details.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self._units = QLabel()
         self._units.setTextFormat(Qt.TextFormat.PlainText)
         channel_info = QFormLayout()
+        channel_info.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         channel_info.addRow("Канал", self._channels)
         channel_info.addRow("Единицы сигнала", self._units)
+        record_info = QGroupBox("Информация о записи")
+        record_layout = QVBoxLayout(record_info)
+        record_layout.addWidget(self._details)
+        record_layout.addLayout(channel_info)
 
         self._ecg_plot = EcgPlot()
         self._rhythm_panel = RhythmPanel()
@@ -96,48 +112,72 @@ class MainWindow(QMainWindow):
         self._accuracy_panel = AccuracyPanel()
         self._accuracy_panel.evaluate_button.clicked.connect(self._evaluate_peaks)
         self._plot_tabs = QTabWidget()
+        self._plot_tabs.setUsesScrollButtons(True)
         self._plot_tabs.addTab(self._ecg_plot, "ЭКГ")
         self._plot_tabs.addTab(self._rhythm_panel, "RR и ЧСС")
         self._plot_tabs.addTab(self._rhythm_signs_panel, "Признаки ритма")
         self._plot_tabs.addTab(self._accuracy_panel, "Оценка точности")
-        panel = QVBoxLayout()
-        panel.addWidget(QLabel("Информация о записи"))
-        panel.addWidget(self._details)
-        panel.addLayout(channel_info)
-        panel.addLayout(self._create_filter_controls())
-        panel.addLayout(self._create_peak_controls())
-        panel.addWidget(self._plot_tabs, 1)
-
-        listing = QVBoxLayout()
-        listing.addWidget(QLabel("Записи в папке"))
+        record_list = QGroupBox("Записи в папке")
+        listing = QVBoxLayout(record_list)
         listing.addWidget(self._directory_label)
         listing.addWidget(self._records)
+        sidebar = QWidget()
+        sidebar_layout = QVBoxLayout(sidebar)
+        sidebar_layout.setContentsMargins(0, 0, 0, 0)
+        sidebar_layout.addWidget(record_list)
+        sidebar_layout.addWidget(record_info)
+        sidebar_layout.addWidget(self._create_filter_controls())
+        sidebar_layout.addWidget(self._create_peak_controls())
+        sidebar_layout.addStretch()
+        sidebar_scroll = QScrollArea()
+        sidebar_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        sidebar_scroll.setWidgetResizable(True)
+        sidebar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        sidebar_scroll.setMinimumWidth(
+            sidebar.minimumSizeHint().width() + sidebar_scroll.verticalScrollBar().sizeHint().width()
+        )
+        sidebar_scroll.setWidget(sidebar)
 
-        content = QHBoxLayout()
-        content.addLayout(listing, 1)
-        content.addLayout(panel, 3)
+        content = QSplitter(Qt.Orientation.Horizontal)
+        content.setChildrenCollapsible(False)
+        content.addWidget(sidebar_scroll)
+        content.addWidget(self._plot_tabs)
+        content.setStretchFactor(1, 1)
+        content.setSizes([290, 735])
 
         central = QWidget()
         layout = QVBoxLayout(central)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(8)
         layout.addLayout(buttons)
-        layout.addLayout(content)
+        layout.addWidget(content, 1)
+        warning = QLabel("Для учебного и исследовательского использования. Приложение не ставит медицинские диагнозы.")
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
         self.setCentralWidget(central)
         self._show_record(None)
+        available = self.screen().availableGeometry()
+        self.resize(min(1050, available.width() - 24), min(760, available.height() - 48))
 
-    def _create_filter_controls(self) -> QVBoxLayout:
+    def _create_filter_controls(self) -> QGroupBox:
         self._low_cutoff = QDoubleSpinBox()
         self._high_cutoff = QDoubleSpinBox()
         self._filter_order = QSpinBox()
         self._filter_order.setRange(1, MAX_FILTER_ORDER)
-        parameters = QHBoxLayout()
-        for label, field in (("Нижняя частота", self._low_cutoff), ("Верхняя частота", self._high_cutoff)):
+        parameters = QGridLayout()
+        frequency_fields = (("Нижняя частота", self._low_cutoff), ("Верхняя частота", self._high_cutoff))
+        for column, (title, field) in enumerate(frequency_fields):
             field.setDecimals(3)
             field.setSuffix(" Гц")
-            parameters.addWidget(QLabel(label))
-            parameters.addWidget(field)
-        parameters.addWidget(QLabel("Порядок N"))
-        parameters.addWidget(self._filter_order)
-        parameters.addStretch()
+            label = QLabel(title)
+            label.setBuddy(field)
+            parameters.addWidget(label, 0, column)
+            parameters.addWidget(field, 1, column)
+        order_label = QLabel("Порядок N")
+        order_label.setBuddy(self._filter_order)
+        parameters.addWidget(order_label, 0, 2)
+        parameters.addWidget(self._filter_order, 1, 2)
+        parameters.setColumnStretch(3, 1)
 
         self._apply_filter_button = QPushButton("Применить фильтр")
         self._apply_filter_button.clicked.connect(self._apply_filter)
@@ -149,13 +189,15 @@ class MainWindow(QMainWindow):
         actions = QHBoxLayout()
         actions.addWidget(self._apply_filter_button)
         actions.addWidget(self._reset_filter_button)
-        actions.addWidget(self._filter_status, 1)
+        actions.addStretch()
 
-        controls = QVBoxLayout()
+        group = QGroupBox("Фильтрация сигнала")
+        controls = QVBoxLayout(group)
         controls.addLayout(parameters)
         controls.addLayout(actions)
+        controls.addWidget(self._filter_status)
         self._reset_filter_parameters()
-        return controls
+        return group
 
     def _reset_filter_parameters(self) -> None:
         defaults = FilterParameters()
@@ -163,20 +205,22 @@ class MainWindow(QMainWindow):
         self._high_cutoff.setValue(defaults.high_hz)
         self._filter_order.setValue(defaults.order)
 
-    def _create_peak_controls(self) -> QHBoxLayout:
+    def _create_peak_controls(self) -> QGroupBox:
         self._detect_peaks_button = QPushButton("Обнаружить R-пики")
         self._detect_peaks_button.clicked.connect(self._detect_peaks)
-        self._show_peak_markers = QCheckBox("Показать маркеры")
+        self._show_peak_markers = QCheckBox("Показывать R-пики")
         self._show_peak_markers.setChecked(True)
         self._show_peak_markers.toggled.connect(self._ecg_plot.set_r_peaks_visible)
         self._peak_status = QLabel()
         self._peak_status.setTextFormat(Qt.TextFormat.PlainText)
         self._peak_status.setWordWrap(True)
-        controls = QHBoxLayout()
-        controls.addWidget(self._detect_peaks_button)
-        controls.addWidget(self._show_peak_markers)
-        controls.addWidget(self._peak_status, 1)
-        return controls
+        group = QGroupBox("Обнаружение R-пиков")
+        layout = QVBoxLayout(group)
+        layout.addWidget(self._detect_peaks_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self._show_peak_markers)
+        layout.addWidget(self._peak_status)
+        layout.addStretch()
+        return group
 
     def _update_peak_controls(self) -> None:
         self._detect_peaks_button.setEnabled(
@@ -184,6 +228,10 @@ class MainWindow(QMainWindow):
         )
         self._show_peak_markers.setEnabled(
             self._peak_indices is not None and self._peak_indices.size > 0
+        )
+        self._detect_peaks_button.setToolTip(
+            "Обнаружить R-пики в отфильтрованном сигнале"
+            if self._detect_peaks_button.isEnabled() else "Сначала примените фильтр к выбранному каналу"
         )
 
     def _clear_peak_result(self) -> None:
@@ -195,7 +243,7 @@ class MainWindow(QMainWindow):
         self._rhythm_panel.clear_metrics()
         self._rhythm_signs_panel.clear_findings()
         self._ecg_plot.clear_r_peaks()
-        self._peak_status.setText("Найдено R-пиков: —")
+        self._peak_status.setText("Результатов обнаружения пока нет.")
         self._update_peak_controls()
         self._reset_accuracy()
 
@@ -293,7 +341,11 @@ class MainWindow(QMainWindow):
         )
         try:
             output = export_results(Path(selection), results)
-        except (OSError, ValueError) as error:
+        except OSError:
+            QMessageBox.warning(
+                self, "Ошибка экспорта", "Не удалось записать CSV. Проверьте права на запись и свободное место в выбранной папке."
+            )
+        except ValueError as error:
             QMessageBox.warning(self, "Ошибка экспорта", f"Не удалось сохранить CSV.\n{error}")
         else:
             QMessageBox.information(self, "Экспорт результатов", f"Результаты сохранены в папке\n{output}")
@@ -315,7 +367,7 @@ class MainWindow(QMainWindow):
         self._filter_revision += 1
         self._filtered_signal = None
         self._ecg_plot.clear_filtered()
-        self._filter_status.clear()
+        self._filter_status.setText("Выберите запись и канал." if self._record is None else "Настройте и примените фильтр.")
         self._update_filter_controls()
         self._clear_peak_result()
 
@@ -348,7 +400,7 @@ class MainWindow(QMainWindow):
         if result is None:
             if self._filtered_signal is not None:
                 error += " Предыдущий результат сохранён."
-            self._filter_status.setText(error)
+            self._filter_status.setText(f"Не удалось применить фильтр. {error}")
             return
 
         index = self._channels.currentIndex()
@@ -382,9 +434,11 @@ class MainWindow(QMainWindow):
             return
 
         self._directory = directory
+        folder_name = directory.name or str(directory)
         self._directory_label.setText(
-            str(directory) if headers else f"{directory}\nФайлы .hea не найдены."
+            folder_name if headers else f"{folder_name}\nФайлы .hea не найдены. Выберите другую папку."
         )
+        self._directory_label.setToolTip(str(directory))
         with QSignalBlocker(self._records):
             self._records.clear()
             for header in headers:
@@ -438,16 +492,15 @@ class MainWindow(QMainWindow):
             field.setMaximum(max(signal.fs / 2, field.value(), FilterParameters().high_hz))
         self._ecg_plot.set_time_axis(signal.sig_len, signal.fs)
         self._show_channel(self._channels.currentIndex())
-        annotation_status = "Есть" if record.annotations is not None else "Нет"
+        annotation_status = "загружены" if record.annotations is not None else "отсутствуют"
         if record.annotation_problem:
-            annotation_status = "Файл .atr повреждён или не читается"
+            annotation_status = "не удалось прочитать .atr"
         self._details.setText(
-            f"Идентификатор записи: {signal.record_name}\n"
+            f"Запись: {signal.record_name}\n"
             f"Частота дискретизации: {signal.fs:g} Гц\n"
             f"Продолжительность: {signal.sig_len / signal.fs:.2f} с\n"
-            f"Количество отсчётов на канал: {signal.sig_len}\n"
-            f"Количество каналов: {signal.n_sig}\n"
-            f"Каналы: {', '.join(signal.sig_name)}\n"
+            f"Отсчётов на канал: {signal.sig_len}\n"
+            f"Каналов: {signal.n_sig}\n"
             f"Эталонные аннотации: {annotation_status}"
         )
 

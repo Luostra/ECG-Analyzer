@@ -2,8 +2,12 @@ from html import escape
 
 import numpy as np
 from PySide6.QtGui import QPalette
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 from pyqtgraph import PlotWidget, ScatterPlotItem, ViewBox, mkPen
+
+
+_PEAK_COLOR = "#e05235"
+_REFERENCE_COLOR = "#29976d"
 
 
 class TimeSeriesPlot(PlotWidget):
@@ -24,7 +28,8 @@ class TimeSeriesPlot(PlotWidget):
             axis.enableAutoSIPrefix(False)
             axis.setPen(self._text_color)
             axis.setTextPen(self._text_color)
-        self._item.getAxis("left").setWidth(85)
+            axis.setTickFont(self.font())
+        self._item.getAxis("left").setWidth(self.fontMetrics().horizontalAdvance("−000000.000") + 28)
 
         self.view = self._item.getViewBox()
         self.view.setMouseMode(ViewBox.PanMode)
@@ -67,11 +72,11 @@ class EcgPlot(QWidget):
         self._raw = TimeSeriesPlot("Исходный сигнал ЭКГ", self.palette(), "Амплитуда")
         self._filtered = TimeSeriesPlot("Отфильтрованный сигнал ЭКГ", self.palette(), "Амплитуда")
         self._r_peak_markers = ScatterPlotItem(
-            size=9, brush="#e05235", pen=mkPen(self.palette().color(QPalette.ColorRole.Base))
+            size=9, brush=_PEAK_COLOR, pen=mkPen(self.palette().color(QPalette.ColorRole.Base))
         )
         self._r_peak_markers.setZValue(10)
         self._filtered.addItem(self._r_peak_markers, ignoreBounds=True)
-        self._reference_markers = ScatterPlotItem(size=14, brush=None, pen=mkPen("#29976d", width=2))
+        self._reference_markers = ScatterPlotItem(size=14, brush=None, pen=mkPen(_REFERENCE_COLOR, width=2))
         self._reference_markers.setZValue(11)
         self._filtered.addItem(self._reference_markers, ignoreBounds=True)
         self._reference_markers.hide()
@@ -82,17 +87,24 @@ class EcgPlot(QWidget):
         self._full_record.clicked.connect(self._show_full_record)
         self._reset = QPushButton("Сбросить масштаб")
         self._reset.clicked.connect(self._reset_zoom)
-        self._show_reference = QCheckBox("Показать эталонные метки")
+        self._show_reference = QCheckBox("Эталонные метки")
+        self._show_reference.setToolTip("Показывать эталонные метки из файла .atr на отфильтрованном сигнале")
         self._show_reference.toggled.connect(self._reference_markers.setVisible)
         controls = QHBoxLayout()
         controls.addWidget(self._full_record)
         controls.addWidget(self._reset)
         controls.addWidget(self._show_reference)
         controls.addStretch()
+        legend = QLabel(
+            f'<span style="color:{_PEAK_COLOR}">●</span> Обнаруженные R-пики'
+            f'&nbsp;&nbsp; <span style="color:{_REFERENCE_COLOR}">○</span> Эталонные метки'
+        )
+        legend.setWordWrap(True)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(8, 8, 8, 8)
         layout.addLayout(controls)
+        layout.addWidget(legend)
         layout.addWidget(self._raw, 1)
         layout.addWidget(self._filtered, 1)
         self.clear_signal()

@@ -23,7 +23,9 @@ class RhythmPanel(QWidget):
             row, group = index % 3, index // 3
             value = QLabel()
             self._values[field] = value
-            statistics.addWidget(QLabel(title), row, group * 2)
+            label = QLabel(title)
+            label.setWordWrap(True)
+            statistics.addWidget(label, row, group * 2)
             statistics.addWidget(value, row, group * 2 + 1)
         statistics.setColumnStretch(1, 1)
         statistics.setColumnStretch(3, 1)
@@ -38,6 +40,7 @@ class RhythmPanel(QWidget):
         controls.addWidget(self._status, 1)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
         layout.addLayout(statistics)
         layout.addLayout(controls)
         layout.addWidget(self._plot, 1)

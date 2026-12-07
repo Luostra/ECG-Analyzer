@@ -26,6 +26,7 @@ class AccuracyPanel(QWidget):
 
         self._values: dict[str, QLabel] = {}
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         for field, title in (*self._COUNT_FIELDS, *self._SCORE_FIELDS):
             value = QLabel()
             self._values[field] = value
@@ -34,6 +35,7 @@ class AccuracyPanel(QWidget):
         self._status = QLabel()
         self._status.setWordWrap(True)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
         layout.addLayout(controls)
         layout.addLayout(form)
         layout.addWidget(self._status)
@@ -51,4 +53,4 @@ class AccuracyPanel(QWidget):
         for field, _ in self._SCORE_FIELDS:
             score = self.locale().toString(getattr(metrics, field) * 100, "f", 2)
             self._values[field].setText(f"{score} %")
-        self._status.clear()
+        self._status.setText("Оценка завершена.")

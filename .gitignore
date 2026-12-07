@@ -31,6 +31,8 @@ MANIFEST
 #  before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
+/ECG-Analyzer*.zip
+/ECG-Analyzer*.tar.gz
 
 # Installer logs
 pip-log.txt
